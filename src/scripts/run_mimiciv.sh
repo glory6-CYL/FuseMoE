@@ -1,4 +1,4 @@
-export CUDA_VISIBLE_DEVICES=1
+export CUDA_VISIBLE_DEVICES=0
 
 python -W ignore main_mimiciv.py  --num_train_epochs 8  --modeltype 'TS_CXR_Text' \
                 --kernel_size 1 --train_batch_size 1 --eval_batch_size 8 --seed 42 \
@@ -30,4 +30,6 @@ python -W ignore main_mimiciv.py  --num_train_epochs 8  --modeltype 'TS_CXR_Text
                 --hidden_size 512 \
                 --use_pt_text_embeddings \
                 --router_type 'joint' \
-                --reg_ts
+                --reg_ts \
+                --use_balance_loss \
+                --balance_loss_coef 0.01

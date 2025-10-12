@@ -498,15 +498,16 @@ class TransformerCrossEncoder(nn.Module):
         Args:
             x_in_list (list of FloatTensor): embedded input of shape `(src_len, batch, embed_dim)`
         Returns:
-            dict:
-                - **encoder_out** (Tensor): the list of last encoder layer's output of
-                  shape `(src_len, batch, embed_dim)`
+            x_list: list of last encoder layer's output of shape `(src_len, batch, embed_dim)`
+            balance_loss: accumulated balance loss from MoE layers (None if not using MoE)
 
         """
 
         # x_in_list contains ts and clinical notes tensors
         x_list = x_in_list
         lengths, positions = [], []
+        total_balance_loss = None
+
         for i in range(self.num_modalities):
             lengths.append(x_list[i].size(0))
         x_list = [self.embed_scale * x_in for x_in in x_in_list]
@@ -518,13 +519,19 @@ class TransformerCrossEncoder(nn.Module):
             x_list = [F.dropout(x, p=self.dropout, training=self.training) for x in x_list]
         # encoder layers
         for layer in self.layers:
-            x_list = layer(x_list, modality) #proj_x_txt, proj_x_ts
+            x_list, balance_loss = layer(x_list, modality) #proj_x_txt, proj_x_ts
             if x_list is None:
-                return None
+                return None, None
+            # Accumulate balance loss from all layers
+            if balance_loss is not None:
+                if total_balance_loss is None:
+                    total_balance_loss = balance_loss
+                else:
+                    total_balance_loss = total_balance_loss + balance_loss
 
         if self.normalize:
             x_list=[l(x) for l, x in zip(self.layer_norm, x_list)]
-        return x_list
+        return x_list, total_balance_loss
 
 
 class TransformerCrossEncoderLayer(nn.Module):
@@ -603,10 +610,12 @@ class TransformerCrossEncoderLayer(nn.Module):
             encoder_padding_mask (ByteTensor): binary ByteTensor of shape
                 `(batch, src_len)` where padding elements are indicated by ``1``.
         Returns:
-            list of encoded output of shape `(batch, src_len, embed_dim)`
+            x_list: list of encoded output of shape `(batch, src_len, embed_dim)`
+            balance_loss: balance loss from MoE module (None if not using MoE)
         """
         residual = x_list
         seq_len, bs = x_list[0].shape[0], x_list[0].shape[1]
+        balance_loss = None
 
         x_list = [l(x) for l, x in zip(self.pre_self_attn_layer_norm, x_list)]
 
@@ -625,7 +634,7 @@ class TransformerCrossEncoderLayer(nn.Module):
             embd_len_list = [0] + list(np.cumsum([x.shape[1] for x in x_mod_in]))
             embeddings = torch.concat(x_mod_in, dim=1)
             if torch.isnan(embeddings).any():
-                return None
+                return None, None
             moe_out, balance_loss = self.moe(x_mod_in, modalities=modality)
             x_mod_out = [moe_out[:, embd_len_list[i]:embd_len_list[i + 1]] for i in range(len(embd_len_list) - 1)]
             x_allmod_output = [torch.reshape(x, (seq_len, bs, -1)) for x in x_mod_out]
@@ -650,7 +659,7 @@ class TransformerCrossEncoderLayer(nn.Module):
         x_list = [l(x) for l, x in zip(self.fc2, x_list)]
         x_list = [F.dropout(x, p=self.res_dropout, training=self.training) for x in x_list]
         x_list = [r + x  for r, x in zip(residual, x_list) ]
-        return x_list
+        return x_list, balance_loss
 
 
 class TransformerEncoderLayer(nn.Module):

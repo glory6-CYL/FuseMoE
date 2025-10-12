@@ -84,7 +84,6 @@ def main():
         model= MULTCrossModel(args=args,device=device,orig_d_ts=30, orig_reg_d_ts=60, orig_d_txt=768,ts_seq_num=args.tt_max,text_seq_num=args.num_of_notes,Biobert=BioBert)
     print(device)
     
-    # TODO: CXR learning rate
     if args.modeltype=='TS':
         optimizer = torch.optim.Adam(model.parameters(), lr=args.ts_learning_rate)
     elif args.modeltype=='TS_CXR':

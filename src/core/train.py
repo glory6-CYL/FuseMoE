@@ -1,7 +1,7 @@
 from utils.checkpoint import *
 from utils.util import *
 from tqdm import tqdm
-from sklearn.metrics import  roc_auc_score, precision_recall_curve,  auc, f1_score
+from sklearn.metrics import roc_auc_score, precision_recall_curve, auc, f1_score
 import warnings 
 
 
@@ -73,21 +73,31 @@ def trainer_irg(model,args,accelerator,train_dataloader,dev_dataloader,test_data
 
             ts_input_sequences, ts_mask_sequences, ts_tt, reg_ts, input_ids_sequences, attn_mask_sequences, text_emb, note_time, note_time_mask, cxr_feats, cxr_time, cxr_time_mask, ecg_feats, ecg_time, ecg_time_mask, label, cxr_missing, text_missing, ecg_missing = batch
             if  args.modeltype == "TS_Text":
-                loss=model(x_ts=ts_input_sequences, \
+                result=model(x_ts=ts_input_sequences, \
                         x_ts_mask=ts_mask_sequences,\
                         ts_tt_list=ts_tt,\
                         input_ids_sequences=input_ids_sequences,\
                         attn_mask_sequences=attn_mask_sequences, text_emb=text_emb, note_time_list=note_time,\
                         note_time_mask_list=note_time_mask,labels=label,reg_ts=reg_ts)
+                if isinstance(result, tuple):
+                    loss, balance_loss = result
+                else:
+                    loss = result
+                    balance_loss = None
             elif args.modeltype == "TS_CXR":
-                loss=model(x_ts=ts_input_sequences, \
+                result=model(x_ts=ts_input_sequences, \
                         x_ts_mask=ts_mask_sequences,\
                         ts_tt_list=ts_tt,\
                         cxr_feats=cxr_feats,\
-                        cxr_time=cxr_time, 
+                        cxr_time=cxr_time,
                         cxr_time_mask=cxr_time_mask,labels=label,reg_ts=reg_ts)
+                if isinstance(result, tuple):
+                    loss, balance_loss = result
+                else:
+                    loss = result
+                    balance_loss = None
             elif args.modeltype == 'TS_CXR_Text':
-                loss=model(x_ts=ts_input_sequences, \
+                result=model(x_ts=ts_input_sequences, \
                         x_ts_mask=ts_mask_sequences,\
                         ts_tt_list=ts_tt,\
                         input_ids_sequences=input_ids_sequences,\
@@ -97,19 +107,13 @@ def trainer_irg(model,args,accelerator,train_dataloader,dev_dataloader,test_data
                         cxr_time=cxr_time, \
                         cxr_time_mask=cxr_time_mask,labels=label,reg_ts=reg_ts,\
                         cxr_missing=cxr_missing, text_missing=text_missing)
-            elif args.modeltype == 'TS_CXR_Text':
-                loss=model(x_ts=ts_input_sequences, \
-                        x_ts_mask=ts_mask_sequences,\
-                        ts_tt_list=ts_tt,\
-                        input_ids_sequences=input_ids_sequences,\
-                        attn_mask_sequences=attn_mask_sequences, text_emb=text_emb, note_time_list=note_time,\
-                        note_time_mask_list=note_time_mask,\
-                        cxr_feats=cxr_feats,\
-                        cxr_time=cxr_time, \
-                        cxr_time_mask=cxr_time_mask,labels=label,reg_ts=reg_ts,\
-                        cxr_missing=cxr_missing, text_missing=text_missing)
+                if isinstance(result, tuple):
+                    loss, balance_loss = result
+                else:
+                    loss = result
+                    balance_loss = None
             elif args.modeltype == "TS_CXR_Text_ECG":
-                loss=model(x_ts=ts_input_sequences, \
+                result=model(x_ts=ts_input_sequences, \
                         x_ts_mask=ts_mask_sequences,\
                         ts_tt_list=ts_tt,\
                         input_ids_sequences=input_ids_sequences,\
@@ -121,21 +125,35 @@ def trainer_irg(model,args,accelerator,train_dataloader,dev_dataloader,test_data
                         ecg_feats=ecg_feats,\
                         ecg_time=ecg_time, \
                         ecg_time_mask=ecg_time_mask,labels=label,reg_ts=reg_ts,\
-                        cxr_missing=cxr_missing, text_missing=text_missing, ecg_missing=ecg_missing)                
+                        cxr_missing=cxr_missing, text_missing=text_missing, ecg_missing=ecg_missing)
+                if isinstance(result, tuple):
+                    loss, balance_loss = result
+                else:
+                    loss = result
+                    balance_loss = None
             elif args.modeltype == "TS":
                 loss=model(x_ts=ts_input_sequences, \
                         x_ts_mask=ts_mask_sequences,\
                         ts_tt_list=ts_tt,\
                         labels=label,reg_ts=reg_ts)
+                balance_loss = None
             elif args.modeltype == "Text":
                 loss=model(input_ids_sequences=input_ids_sequences,\
                         attn_mask_sequences=attn_mask_sequences, text_emb=text_emb, labels=label)
+                balance_loss = None
 
             if loss is None:
                 warnings.warn("loss is None!")
                 continue
-            loss = loss / args.gradient_accumulation_steps
-            accelerator.backward(loss)
+
+            # Incorporate balance_loss if enabled and available
+            if hasattr(args, 'use_balance_loss') and args.use_balance_loss and balance_loss is not None:
+                total_loss = loss + args.balance_loss_coef * balance_loss
+            else:
+                total_loss = loss
+
+            total_loss = total_loss / args.gradient_accumulation_steps
+            accelerator.backward(total_loss)
 
             if (step+1) % args.gradient_accumulation_steps == 0 or step == len(train_dataloader) - 1:
                 optimizer.step()
@@ -145,6 +163,10 @@ def trainer_irg(model,args,accelerator,train_dataloader,dev_dataloader,test_data
 
             if writer!=None:
                 writer.add_scalar('training/train_loss',loss,global_step)
+                if balance_loss is not None:
+                    writer.add_scalar('training/balance_loss',balance_loss,global_step)
+                if hasattr(args, 'use_balance_loss') and args.use_balance_loss and balance_loss is not None:
+                    writer.add_scalar('training/total_loss',total_loss,global_step)
 
         if none_count>0:
             print("none_count",none_count)

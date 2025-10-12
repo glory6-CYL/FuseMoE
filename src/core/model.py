@@ -353,7 +353,6 @@ class MULTCrossModel(nn.Module):
                 time_key_ts = self.learn_time_embedding(ts_tt_list).to(self.device)
                 time_query = self.learn_time_embedding(self.time_query.unsqueeze(0)).to(self.device)
 
-                #TODO: what does ts_mask used for?
                 x_ts_irg = torch.cat((x_ts, x_ts_mask), 2)
                 x_ts_mask = torch.cat((x_ts_mask, x_ts_mask), 2)
                 proj_x_ts_irg=self.time_attn_ts(time_query, time_key_ts, x_ts_irg, x_ts_mask)
@@ -366,7 +365,6 @@ class MULTCrossModel(nn.Module):
                 proj_x_ts_reg = proj_x_ts_reg.permute(2, 0, 1)
 
             if self.TS_mixup:
-                # TODO: should we cluster reg or irg time series or both, check original paper?
                 if self.mixup_level=='batch':
                     g_irg=torch.max(proj_x_ts_irg, dim=0).values
                     g_reg =torch.max(proj_x_ts_reg, dim=0).values
@@ -461,16 +459,17 @@ class MULTCrossModel(nn.Module):
                 proj_x_ecg[:, missing_indices, :] = torch.zeros((self.args.tt_max, len(missing_indices), self.args.embed_dim), dtype=torch.float16, device=x_ts.device)
             mod_count += 1
 
+        balance_loss = None
         if self.cross_method in ["self_cross", "moe", "hme"]:
             if self.modeltype == "TS_Text":
-                hiddens = self.trans_self_cross_ts_txt([proj_x_txt, proj_x_ts], ['txt', 'ts'])
+                hiddens, balance_loss = self.trans_self_cross_ts_txt([proj_x_txt, proj_x_ts], ['txt', 'ts'])
             elif self.modeltype == "TS_CXR":
-                hiddens = self.trans_self_cross_ts_txt([proj_x_cxr, proj_x_ts], ['cxr', 'ts'])
+                hiddens, balance_loss = self.trans_self_cross_ts_txt([proj_x_cxr, proj_x_ts], ['cxr', 'ts'])
             elif self.modeltype == "TS_CXR_Text":
-                hiddens = self.trans_self_cross_ts_txt([proj_x_ts, proj_x_cxr, proj_x_txt], ['ts', 'cxr', 'txt'])
+                hiddens, balance_loss = self.trans_self_cross_ts_txt([proj_x_ts, proj_x_cxr, proj_x_txt], ['ts', 'cxr', 'txt'])
             elif self.modeltype == "TS_CXR_Text_ECG":
-                hiddens = self.trans_self_cross_ts_txt([proj_x_ts, proj_x_cxr, proj_x_txt, proj_x_ecg], ['ts', 'cxr', 'txt', 'ecg'])
-                
+                hiddens, balance_loss = self.trans_self_cross_ts_txt([proj_x_ts, proj_x_cxr, proj_x_txt, proj_x_ecg], ['ts', 'cxr', 'txt', 'ecg'])
+
             if hiddens is None:
                 return None
             # h_txt_with_ts, h_ts_with_txt=hiddens
@@ -507,13 +506,15 @@ class MULTCrossModel(nn.Module):
 
         if 'ihm' in self.task or 'los' in self.task:
             if labels!=None:
-                return self.loss_fct1(output, labels)
+                task_loss = self.loss_fct1(output, labels)
+                return task_loss, balance_loss
             return torch.nn.functional.softmax(output,dim=-1)[:,1]
 
         elif 'pheno' in self.task:
             if labels!=None:
                 labels=labels.float()
-                return self.loss_fct1(output, labels)
+                task_loss = self.loss_fct1(output, labels)
+                return task_loss, balance_loss
             return torch.nn.functional.sigmoid(output)
 
 
