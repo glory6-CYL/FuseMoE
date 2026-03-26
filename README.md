@@ -2,6 +2,10 @@
 
 This repository contains implementation from the paper: [FuseMoE: Mixture-of-Experts Transformers for Fleximodal Fusion](https://arxiv.org/pdf/2402.03226.pdf).
 
+## Dataset Access:
+
+[Link to download preprocessed multimodal MIMIC-IV embeddings](https://drive.google.com/drive/folders/1ayakwN4maBgombSpMnPiLFiVXtSAq5Za?usp=drive_link) (time-series vital signs + clinical notes + chest-X-rays + ECG).
+
 ## Set Up Environment
 
 Run the following commands to create a conda environment:
